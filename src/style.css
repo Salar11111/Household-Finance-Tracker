@@ -179,6 +179,39 @@ button[type="submit"] {
   gap: 8px;
 }
 
+.member-list,
+.invite-list {
+  list-style: none;
+  padding: 0;
+  margin: 0 0 16px;
+  display: grid;
+  gap: 10px;
+}
+
+.member-list li,
+.invite-list li {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+  padding: 10px 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.member-list div,
+.invite-list div {
+  display: grid;
+  gap: 2px;
+}
+
+.member-list span,
+.invite-list span {
+  color: var(--muted);
+  font-size: 12px;
+}
+
 @media (max-width: 760px) {
   .transaction-form { grid-template-columns: 1fr; }
   .summary-grid { grid-template-columns: 1fr; }

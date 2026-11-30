@@ -1,5 +1,13 @@
 import { requireSupabase } from "./supabase";
-import type { Category, Household, Transaction, TransactionType } from "./types";
+import type {
+  Category,
+  Household,
+  HouseholdInvite,
+  HouseholdMember,
+  InviteRole,
+  Transaction,
+  TransactionType,
+} from "./types";
 
 export async function listHouseholds(): Promise<Household[]> {
   const supabase = requireSupabase();
@@ -77,5 +85,106 @@ export async function addTransaction(input: {
 export async function deleteTransaction(id: string): Promise<void> {
   const supabase = requireSupabase();
   const { error } = await supabase.from("transactions").delete().eq("id", id);
+  if (error) throw error;
+}
+
+export async function listHouseholdMembers(householdId: string): Promise<HouseholdMember[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase.rpc("list_household_members", {
+    target_household_id: householdId,
+  });
+  if (error) throw error;
+  return (data ?? []) as HouseholdMember[];
+}
+
+export async function listHouseholdInvites(householdId: string): Promise<HouseholdInvite[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("household_invites")
+    .select("id, household_id, email, role, status, invited_by, created_at, accepted_at")
+    .eq("household_id", householdId)
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []) as HouseholdInvite[];
+}
+
+export async function listPendingInvites(): Promise<HouseholdInvite[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("household_invites")
+    .select("id, household_id, email, role, status, invited_by, created_at, accepted_at, household:households(name)")
+    .eq("status", "pending")
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+
+  return (data ?? []).map((row) => {
+    const household = Array.isArray(row.household) ? row.household[0] ?? null : row.household;
+    return {
+      ...row,
+      household: household as { name: string } | null,
+    } as HouseholdInvite;
+  });
+}
+
+export async function createHouseholdInvite(
+  householdId: string,
+  email: string,
+  role: InviteRole,
+): Promise<HouseholdInvite> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase.rpc("create_household_invite", {
+    target_household_id: householdId,
+    invite_email: email,
+    invite_role: role,
+  });
+  if (error) throw error;
+  return data as HouseholdInvite;
+}
+
+export async function acceptHouseholdInvite(inviteId: string): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase.rpc("accept_household_invite", {
+    invite_id: inviteId,
+  });
+  if (error) throw error;
+}
+
+export async function declineHouseholdInvite(inviteId: string): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase.rpc("decline_household_invite", {
+    invite_id: inviteId,
+  });
+  if (error) throw error;
+}
+
+export async function cancelHouseholdInvite(inviteId: string): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase.rpc("cancel_household_invite", {
+    invite_id: inviteId,
+  });
+  if (error) throw error;
+}
+
+export async function updateMemberRole(
+  householdId: string,
+  userId: string,
+  role: InviteRole,
+): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase
+    .from("household_members")
+    .update({ role })
+    .eq("household_id", householdId)
+    .eq("user_id", userId);
+  if (error) throw error;
+}
+
+export async function removeHouseholdMember(householdId: string, userId: string): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase
+    .from("household_members")
+    .delete()
+    .eq("household_id", householdId)
+    .eq("user_id", userId);
   if (error) throw error;
 }

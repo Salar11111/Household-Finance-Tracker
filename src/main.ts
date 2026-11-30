@@ -1,12 +1,29 @@
 import { supabase } from "./lib/supabase";
-import type { Category, Household, Transaction, TransactionType } from "./lib/types";
+import type {
+  Category,
+  Household,
+  HouseholdInvite,
+  HouseholdMember,
+  InviteRole,
+  Transaction,
+  TransactionType,
+} from "./lib/types";
 import {
+  acceptHouseholdInvite,
   addTransaction,
+  cancelHouseholdInvite,
   createHousehold,
+  createHouseholdInvite,
+  declineHouseholdInvite,
   deleteTransaction,
   listCategories,
+  listHouseholdInvites,
+  listHouseholdMembers,
   listHouseholds,
+  listPendingInvites,
   listTransactions,
+  removeHouseholdMember,
+  updateMemberRole,
 } from "./lib/db";
 import "./style.css";
 
@@ -27,10 +44,17 @@ interface State {
   selectedHouseholdId: string | null;
   categories: Category[];
   transactions: Transaction[];
+  members: HouseholdMember[];
+  householdInvites: HouseholdInvite[];
+  pendingInvites: HouseholdInvite[];
   dataError: string | null;
   dataBusy: boolean;
 
   newHouseholdName: string;
+  inviteEmail: string;
+  inviteRole: InviteRole;
+  inviteBusy: boolean;
+  inviteError: string | null;
   transactionType: TransactionType;
   transactionAmount: string;
   transactionCategoryId: string;
@@ -51,10 +75,17 @@ const state: State = {
   selectedHouseholdId: null,
   categories: [],
   transactions: [],
+  members: [],
+  householdInvites: [],
+  pendingInvites: [],
   dataError: null,
   dataBusy: false,
 
   newHouseholdName: "",
+  inviteEmail: "",
+  inviteRole: "member",
+  inviteBusy: false,
+  inviteError: null,
   transactionType: "expense",
   transactionAmount: "",
   transactionCategoryId: "",
@@ -83,6 +114,14 @@ function selectedHousehold(): Household | undefined {
   return state.households.find((household) => household.id === state.selectedHouseholdId);
 }
 
+function currentUserRole(): InviteRole | null {
+  return state.members.find((member) => member.user_id === state.user?.id)?.role ?? null;
+}
+
+function isHouseholdOwner(): boolean {
+  return currentUserRole() === "owner";
+}
+
 function filteredTransactions(): Transaction[] {
   return state.transactions.filter((transaction) => transaction.occurred_on.startsWith(state.monthFilter));
 }
@@ -102,8 +141,9 @@ async function loadHouseholds(): Promise<void> {
   state.dataError = null;
   render();
   try {
-    const households = await listHouseholds();
+    const [households, pendingInvites] = await Promise.all([listHouseholds(), listPendingInvites()]);
     state.households = households;
+    state.pendingInvites = pendingInvites;
     if (!state.selectedHouseholdId && households.length) {
       state.selectedHouseholdId = households[0].id;
     }
@@ -121,18 +161,24 @@ async function loadHouseholdData(): Promise<void> {
   if (!householdId) {
     state.categories = [];
     state.transactions = [];
+    state.members = [];
+    state.householdInvites = [];
     render();
     return;
   }
   state.dataBusy = true;
   render();
   try {
-    const [categories, transactions] = await Promise.all([
+    const [categories, transactions, members, invites] = await Promise.all([
       listCategories(householdId),
       listTransactions(householdId),
+      listHouseholdMembers(householdId),
+      listHouseholdInvites(householdId),
     ]);
     state.categories = categories;
     state.transactions = transactions;
+    state.members = members;
+    state.householdInvites = invites;
     if (!state.transactionCategoryId && categories.length) {
       const first = categories.find((category) => category.type === state.transactionType);
       state.transactionCategoryId = first?.id ?? categories[0].id;
@@ -188,6 +234,107 @@ async function handleCreateHousehold(event: Event): Promise<void> {
     await loadHouseholdData();
   } catch (error) {
     state.dataError = error instanceof Error ? error.message : "Could not create household.";
+  } finally {
+    state.dataBusy = false;
+    render();
+  }
+}
+
+async function handleCreateInvite(event: Event): Promise<void> {
+  event.preventDefault();
+  if (!state.selectedHouseholdId || !state.inviteEmail.trim()) return;
+
+  state.inviteBusy = true;
+  state.inviteError = null;
+  render();
+  try {
+    await createHouseholdInvite(
+      state.selectedHouseholdId,
+      state.inviteEmail.trim(),
+      state.inviteRole,
+    );
+    state.inviteEmail = "";
+    state.householdInvites = await listHouseholdInvites(state.selectedHouseholdId);
+  } catch (error) {
+    state.inviteError = error instanceof Error ? error.message : "Could not send invitation.";
+  } finally {
+    state.inviteBusy = false;
+    render();
+  }
+}
+
+async function handleAcceptInvite(inviteId: string): Promise<void> {
+  state.dataBusy = true;
+  state.dataError = null;
+  render();
+  try {
+    await acceptHouseholdInvite(inviteId);
+    state.pendingInvites = await listPendingInvites();
+    await loadHouseholds();
+    const accepted = state.pendingInvites.find((invite) => invite.id === inviteId);
+    if (accepted) state.selectedHouseholdId = accepted.household_id;
+    await loadHouseholdData();
+  } catch (error) {
+    state.dataError = error instanceof Error ? error.message : "Could not accept invitation.";
+  } finally {
+    state.dataBusy = false;
+    render();
+  }
+}
+
+async function handleDeclineInvite(inviteId: string): Promise<void> {
+  state.dataBusy = true;
+  render();
+  try {
+    await declineHouseholdInvite(inviteId);
+    state.pendingInvites = await listPendingInvites();
+  } catch (error) {
+    state.dataError = error instanceof Error ? error.message : "Could not decline invitation.";
+  } finally {
+    state.dataBusy = false;
+    render();
+  }
+}
+
+async function handleCancelInvite(inviteId: string): Promise<void> {
+  if (!state.selectedHouseholdId) return;
+  state.dataBusy = true;
+  render();
+  try {
+    await cancelHouseholdInvite(inviteId);
+    state.householdInvites = await listHouseholdInvites(state.selectedHouseholdId);
+  } catch (error) {
+    state.dataError = error instanceof Error ? error.message : "Could not cancel invitation.";
+  } finally {
+    state.dataBusy = false;
+    render();
+  }
+}
+
+async function handleUpdateMemberRole(userId: string, role: InviteRole): Promise<void> {
+  if (!state.selectedHouseholdId || !isHouseholdOwner()) return;
+  state.dataBusy = true;
+  render();
+  try {
+    await updateMemberRole(state.selectedHouseholdId, userId, role);
+    state.members = await listHouseholdMembers(state.selectedHouseholdId);
+  } catch (error) {
+    state.dataError = error instanceof Error ? error.message : "Could not update member role.";
+  } finally {
+    state.dataBusy = false;
+    render();
+  }
+}
+
+async function handleRemoveMember(userId: string): Promise<void> {
+  if (!state.selectedHouseholdId || !isHouseholdOwner()) return;
+  state.dataBusy = true;
+  render();
+  try {
+    await removeHouseholdMember(state.selectedHouseholdId, userId);
+    state.members = await listHouseholdMembers(state.selectedHouseholdId);
+  } catch (error) {
+    state.dataError = error instanceof Error ? error.message : "Could not remove member.";
   } finally {
     state.dataBusy = false;
     render();
@@ -307,6 +454,32 @@ function renderApp(): void {
 
       ${state.dataError ? `<p class="error">${escapeHtml(state.dataError)}</p>` : ""}
 
+      ${
+        state.pendingInvites.length
+          ? `<section class="panel">
+              <h2>Pending invitations</h2>
+              <ul class="invite-list">
+                ${state.pendingInvites
+                  .map(
+                    (invite) => `
+                      <li>
+                        <div>
+                          <strong>${escapeHtml(invite.household?.name ?? "Household")}</strong>
+                          <span>${escapeHtml(invite.email)} · ${escapeHtml(invite.role)}</span>
+                        </div>
+                        <div class="row">
+                          <button type="button" data-accept-invite="${invite.id}">Accept</button>
+                          <button type="button" data-decline-invite="${invite.id}">Decline</button>
+                        </div>
+                      </li>
+                    `,
+                  )
+                  .join("")}
+              </ul>
+            </section>`
+          : ""
+      }
+
       <section class="panel">
         <h2>Household</h2>
         <div class="row">
@@ -329,6 +502,68 @@ function renderApp(): void {
         !household
           ? `<section class="panel"><p>Create or select a household to begin.</p></section>`
           : `
+            <section class="panel">
+              <h2>Members</h2>
+              <ul class="member-list">
+                ${state.members
+                  .map(
+                    (member) => `
+                      <li>
+                        <div>
+                          <strong>${escapeHtml(member.email)}</strong>
+                          <span>${escapeHtml(member.role)}</span>
+                        </div>
+                        ${
+                          isHouseholdOwner() && member.user_id !== state.user?.id
+                            ? `<div class="row">
+                                <select data-member-role="${member.user_id}">
+                                  <option value="member" ${member.role === "member" ? "selected" : ""}>Member</option>
+                                  <option value="owner" ${member.role === "owner" ? "selected" : ""}>Owner</option>
+                                </select>
+                                <button type="button" data-remove-member="${member.user_id}">Remove</button>
+                              </div>`
+                            : ""
+                        }
+                      </li>
+                    `,
+                  )
+                  .join("")}
+              </ul>
+
+              <h3>Invite member</h3>
+              ${state.inviteError ? `<p class="error">${escapeHtml(state.inviteError)}</p>` : ""}
+              <form id="inviteForm" class="inline-form">
+                <input id="inviteEmail" type="email" placeholder="Email address" value="${escapeHtml(state.inviteEmail)}" required />
+                <select id="inviteRole">
+                  <option value="member" ${state.inviteRole === "member" ? "selected" : ""}>Member</option>
+                  <option value="owner" ${state.inviteRole === "owner" ? "selected" : ""}>Owner</option>
+                </select>
+                <button type="submit" ${state.inviteBusy ? "disabled" : ""}>Send invite</button>
+              </form>
+
+              ${
+                state.householdInvites.filter((invite) => invite.status === "pending").length
+                  ? `<h3>Pending invitations</h3>
+                     <ul class="invite-list">
+                       ${state.householdInvites
+                         .filter((invite) => invite.status === "pending")
+                         .map(
+                           (invite) => `
+                             <li>
+                               <div>
+                                 <strong>${escapeHtml(invite.email)}</strong>
+                                 <span>${escapeHtml(invite.role)}</span>
+                               </div>
+                               <button type="button" data-cancel-invite="${invite.id}">Cancel</button>
+                             </li>
+                           `,
+                         )
+                         .join("")}
+                     </ul>`
+                  : ""
+              }
+            </section>
+
             <section class="summary-grid">
               <article class="summary-card"><span>Income</span><strong>${money(totals.income)}</strong></article>
               <article class="summary-card"><span>Expenses</span><strong>${money(totals.expense)}</strong></article>
@@ -441,6 +676,50 @@ function renderApp(): void {
       if (id) void handleDeleteTransaction(id);
     });
   });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-accept-invite]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.dataset.acceptInvite;
+      if (id) void handleAcceptInvite(id);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-decline-invite]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.dataset.declineInvite;
+      if (id) void handleDeclineInvite(id);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-cancel-invite]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.dataset.cancelInvite;
+      if (id) void handleCancelInvite(id);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-remove-member]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const userId = button.dataset.removeMember;
+      if (userId) void handleRemoveMember(userId);
+    });
+  });
+
+  document.querySelectorAll<HTMLSelectElement>("[data-member-role]").forEach((select) => {
+    select.addEventListener("change", () => {
+      const userId = select.dataset.memberRole;
+      if (userId) void handleUpdateMemberRole(userId, select.value as InviteRole);
+    });
+  });
+
+  const inviteForm = document.getElementById("inviteForm");
+  inviteForm?.addEventListener("submit", (event) => void handleCreateInvite(event));
+  document.getElementById("inviteEmail")?.addEventListener("input", (event) => {
+    state.inviteEmail = (event.target as HTMLInputElement).value;
+  });
+  document.getElementById("inviteRole")?.addEventListener("change", (event) => {
+    state.inviteRole = (event.target as HTMLSelectElement).value as InviteRole;
+  });
 }
 
 function render(): void {
@@ -470,6 +749,9 @@ async function init(): Promise<void> {
       state.selectedHouseholdId = null;
       state.categories = [];
       state.transactions = [];
+      state.members = [];
+      state.householdInvites = [];
+      state.pendingInvites = [];
       render();
     }
   });

@@ -28,3 +28,25 @@ export interface Transaction {
   created_at: string;
   category?: Category | null;
 }
+
+export type InviteRole = "owner" | "member";
+export type InviteStatus = "pending" | "accepted" | "declined" | "cancelled";
+
+export interface HouseholdMember {
+  user_id: string;
+  email: string;
+  role: InviteRole;
+  created_at: string;
+}
+
+export interface HouseholdInvite {
+  id: string;
+  household_id: string;
+  email: string;
+  role: InviteRole;
+  status: InviteStatus;
+  invited_by: string;
+  created_at: string;
+  accepted_at: string | null;
+  household?: { name: string } | null;
+}
