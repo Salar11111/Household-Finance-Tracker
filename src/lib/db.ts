@@ -1,5 +1,6 @@
 import { requireSupabase } from "./supabase";
 import type {
+  Budget,
   Category,
   Household,
   HouseholdInvite,
@@ -192,5 +193,48 @@ export async function removeHouseholdMember(householdId: string, userId: string)
     .delete()
     .eq("household_id", householdId)
     .eq("user_id", userId);
+  if (error) throw error;
+}
+
+export async function listBudgets(householdId: string, month: string): Promise<Budget[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("budgets")
+    .select("id, household_id, category_id, month, amount, created_by, created_at, updated_at")
+    .eq("household_id", householdId)
+    .eq("month", month);
+  if (error) throw error;
+  return (data ?? []) as Budget[];
+}
+
+export async function upsertBudget(input: {
+  householdId: string;
+  categoryId: string;
+  month: string;
+  amount: number;
+  userId: string;
+}): Promise<Budget> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("budgets")
+    .upsert(
+      {
+        household_id: input.householdId,
+        category_id: input.categoryId,
+        month: input.month,
+        amount: input.amount,
+        created_by: input.userId,
+      },
+      { onConflict: "household_id,category_id,month" },
+    )
+    .select("id, household_id, category_id, month, amount, created_by, created_at, updated_at")
+    .single();
+  if (error) throw error;
+  return data as Budget;
+}
+
+export async function deleteBudget(id: string): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase.from("budgets").delete().eq("id", id);
   if (error) throw error;
 }

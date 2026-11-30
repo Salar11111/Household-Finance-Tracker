@@ -1,5 +1,6 @@
 import { supabase } from "./lib/supabase";
 import type {
+  Budget,
   Category,
   Household,
   HouseholdInvite,
@@ -15,7 +16,9 @@ import {
   createHousehold,
   createHouseholdInvite,
   declineHouseholdInvite,
+  deleteBudget,
   deleteTransaction,
+  listBudgets,
   listCategories,
   listHouseholdInvites,
   listHouseholdMembers,
@@ -24,6 +27,7 @@ import {
   listTransactions,
   removeHouseholdMember,
   updateMemberRole,
+  upsertBudget,
 } from "./lib/db";
 import "./style.css";
 
@@ -47,6 +51,10 @@ interface State {
   members: HouseholdMember[];
   householdInvites: HouseholdInvite[];
   pendingInvites: HouseholdInvite[];
+  budgets: Budget[];
+  budgetDrafts: Record<string, string>;
+  budgetBusy: boolean;
+  budgetError: string | null;
   dataError: string | null;
   dataBusy: boolean;
 
@@ -78,6 +86,10 @@ const state: State = {
   members: [],
   householdInvites: [],
   pendingInvites: [],
+  budgets: [],
+  budgetDrafts: {},
+  budgetBusy: false,
+  budgetError: null,
   dataError: null,
   dataBusy: false,
 
@@ -166,22 +178,29 @@ async function loadHouseholdData(): Promise<void> {
     state.transactions = [];
     state.members = [];
     state.householdInvites = [];
+    state.budgets = [];
+    state.budgetDrafts = {};
     render();
     return;
   }
   state.dataBusy = true;
   render();
   try {
-    const [categories, transactions, members, invites] = await Promise.all([
+    const [categories, transactions, members, invites, budgets] = await Promise.all([
       listCategories(householdId),
       listTransactions(householdId),
       listHouseholdMembers(householdId),
       listHouseholdInvites(householdId),
+      listBudgets(householdId, state.monthFilter + "-01"),
     ]);
     state.categories = categories;
     state.transactions = transactions;
     state.members = members;
     state.householdInvites = invites;
+    state.budgets = budgets;
+    state.budgetDrafts = Object.fromEntries(
+      budgets.map((budget) => [budget.category_id, String(budget.amount)]),
+    );
     if (!state.transactionCategoryId && categories.length) {
       const first = categories.find((category) => category.type === state.transactionType);
       state.transactionCategoryId = first?.id ?? categories[0].id;
@@ -340,6 +359,51 @@ async function handleRemoveMember(userId: string): Promise<void> {
     state.dataError = error instanceof Error ? error.message : "Could not remove member.";
   } finally {
     state.dataBusy = false;
+    render();
+  }
+}
+
+async function handleSaveBudget(categoryId: string): Promise<void> {
+  if (!state.selectedHouseholdId || !state.user) return;
+  const amount = Number(state.budgetDrafts[categoryId]);
+  if (!Number.isFinite(amount) || amount <= 0) {
+    state.budgetError = "Enter a valid budget amount.";
+    render();
+    return;
+  }
+
+  state.budgetBusy = true;
+  state.budgetError = null;
+  render();
+  try {
+    const budget = await upsertBudget({
+      householdId: state.selectedHouseholdId,
+      categoryId,
+      month: state.monthFilter + "-01",
+      amount,
+      userId: state.user.id,
+    });
+    const existing = state.budgets.findIndex((item) => item.id === budget.id);
+    if (existing >= 0) state.budgets[existing] = budget;
+    else state.budgets.push(budget);
+  } catch (error) {
+    state.budgetError = error instanceof Error ? error.message : "Could not save budget.";
+  } finally {
+    state.budgetBusy = false;
+    render();
+  }
+}
+
+async function handleDeleteBudget(id: string): Promise<void> {
+  state.budgetBusy = true;
+  render();
+  try {
+    await deleteBudget(id);
+    state.budgets = state.budgets.filter((budget) => budget.id !== id);
+  } catch (error) {
+    state.budgetError = error instanceof Error ? error.message : "Could not delete budget.";
+  } finally {
+    state.budgetBusy = false;
     render();
   }
 }
@@ -601,6 +665,54 @@ function renderApp(): void {
             </section>
 
             <section class="panel">
+              <h2>Budgets</h2>
+              ${state.budgetError ? `<p class="error">${escapeHtml(state.budgetError)}</p>` : ""}
+              <p>Set monthly budgets for expense categories.</p>
+              <div class="budget-list">
+                ${state.categories
+                  .filter((category) => category.type === "expense")
+                  .map((category) => {
+                    const budget = state.budgets.find((item) => item.category_id === category.id);
+                    const spent = filteredTransactions()
+                      .filter(
+                        (transaction) =>
+                          transaction.type === "expense" && transaction.category_id === category.id,
+                      )
+                      .reduce((total, transaction) => total + Number(transaction.amount), 0);
+                    const draft = state.budgetDrafts[category.id] ?? "";
+                    const percent = budget && budget.amount > 0 ? Math.min(100, (spent / Number(budget.amount)) * 100) : 0;
+                    const over = Boolean(budget && spent > Number(budget.amount));
+                    return `
+                      <div class="budget-row">
+                        <div class="budget-head">
+                          <strong>${escapeHtml(category.name)}</strong>
+                          <span>${money(spent)} / ${budget ? money(Number(budget.amount)) : "No budget"}</span>
+                        </div>
+                        <div class="budget-controls">
+                          <input type="number" min="0.01" step="0.01" placeholder="Budget amount" data-budget-input="${category.id}" value="${escapeHtml(draft)}" />
+                          <button type="button" data-save-budget="${category.id}" ${state.budgetBusy ? "disabled" : ""}>Save</button>
+                          ${
+                            budget
+                              ? `<button type="button" data-delete-budget="${budget.id}" ${state.budgetBusy ? "disabled" : ""}>Remove</button>`
+                              : ""
+                          }
+                        </div>
+                        ${
+                          budget
+                            ? `<div class="progress"><div class="progress-bar ${over ? "over" : ""}" style="width: ${percent}%"></div></div>
+                               <small class="${over ? "expense" : "income"}">
+                                 ${over ? `Over by ${money(spent - Number(budget.amount))}` : `${money(Number(budget.amount) - spent)} remaining`}
+                               </small>`
+                            : ""
+                        }
+                      </div>
+                    `;
+                  })
+                  .join("")}
+              </div>
+            </section>
+
+            <section class="panel">
               <h2>Transactions</h2>
               ${
                 filteredTransactions().length
@@ -670,7 +782,7 @@ function renderApp(): void {
   });
   document.getElementById("monthFilter")?.addEventListener("change", (event) => {
     state.monthFilter = (event.target as HTMLInputElement).value;
-    render();
+    void loadHouseholdData();
   });
 
   document.querySelectorAll<HTMLButtonElement>("[data-delete]").forEach((button) => {
@@ -705,6 +817,27 @@ function renderApp(): void {
     button.addEventListener("click", () => {
       const userId = button.dataset.removeMember;
       if (userId) void handleRemoveMember(userId);
+    });
+  });
+
+  document.querySelectorAll<HTMLInputElement>("[data-budget-input]").forEach((input) => {
+    input.addEventListener("input", () => {
+      const categoryId = input.dataset.budgetInput;
+      if (categoryId) state.budgetDrafts[categoryId] = input.value;
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-save-budget]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const categoryId = button.dataset.saveBudget;
+      if (categoryId) void handleSaveBudget(categoryId);
+    });
+  });
+
+  document.querySelectorAll<HTMLButtonElement>("[data-delete-budget]").forEach((button) => {
+    button.addEventListener("click", () => {
+      const id = button.dataset.deleteBudget;
+      if (id) void handleDeleteBudget(id);
     });
   });
 

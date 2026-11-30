@@ -212,6 +212,57 @@ button[type="submit"] {
   font-size: 12px;
 }
 
+.budget-list {
+  display: grid;
+  gap: 14px;
+}
+
+.budget-row {
+  display: grid;
+  gap: 8px;
+  padding: 12px;
+  border: 1px solid var(--line);
+  border-radius: 10px;
+  background: var(--surface-2);
+}
+
+.budget-head {
+  display: flex;
+  justify-content: space-between;
+  gap: 12px;
+  align-items: center;
+}
+
+.budget-controls {
+  display: flex;
+  gap: 8px;
+  align-items: center;
+  flex-wrap: wrap;
+}
+
+.budget-controls input {
+  flex: 1;
+  min-width: 140px;
+}
+
+.progress {
+  height: 8px;
+  border-radius: 999px;
+  background: var(--surface);
+  overflow: hidden;
+}
+
+.progress-bar {
+  height: 100%;
+  background: var(--accent);
+  border-radius: 999px;
+  transition: width 160ms ease;
+}
+
+.progress-bar.over {
+  background: var(--danger);
+}
+
 @media (max-width: 760px) {
   .transaction-form { grid-template-columns: 1fr; }
   .summary-grid { grid-template-columns: 1fr; }
