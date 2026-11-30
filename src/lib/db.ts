@@ -1,0 +1,81 @@
+import { requireSupabase } from "./supabase";
+import type { Category, Household, Transaction, TransactionType } from "./types";
+
+export async function listHouseholds(): Promise<Household[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("households")
+    .select("id, name, created_by, created_at")
+    .order("created_at", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as Household[];
+}
+
+export async function createHousehold(name: string): Promise<Household> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase.rpc("create_household", { household_name: name });
+  if (error) throw error;
+  return data as Household;
+}
+
+export async function listCategories(householdId: string): Promise<Category[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("categories")
+    .select("id, household_id, name, type, color, created_at")
+    .or(`household_id.eq.${householdId},household_id.is.null`)
+    .order("name", { ascending: true });
+  if (error) throw error;
+  return (data ?? []) as Category[];
+}
+
+export async function listTransactions(householdId: string): Promise<Transaction[]> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("transactions")
+    .select("id, household_id, user_id, type, amount, category_id, occurred_on, note, created_at, category:categories(id, household_id, name, type, color, created_at)")
+    .eq("household_id", householdId)
+    .order("occurred_on", { ascending: false })
+    .order("created_at", { ascending: false });
+  if (error) throw error;
+  return (data ?? []).map((row) => {
+    const category = Array.isArray(row.category) ? row.category[0] ?? null : row.category;
+    return {
+      ...row,
+      category: category as Category | null,
+    } as Transaction;
+  });
+}
+
+export async function addTransaction(input: {
+  householdId: string;
+  userId: string;
+  type: TransactionType;
+  amount: number;
+  categoryId: string | null;
+  occurredOn: string;
+  note: string | null;
+}): Promise<Transaction> {
+  const supabase = requireSupabase();
+  const { data, error } = await supabase
+    .from("transactions")
+    .insert({
+      household_id: input.householdId,
+      user_id: input.userId,
+      type: input.type,
+      amount: input.amount,
+      category_id: input.categoryId,
+      occurred_on: input.occurredOn,
+      note: input.note,
+    })
+    .select("id, household_id, user_id, type, amount, category_id, occurred_on, note, created_at")
+    .single();
+  if (error) throw error;
+  return data as Transaction;
+}
+
+export async function deleteTransaction(id: string): Promise<void> {
+  const supabase = requireSupabase();
+  const { error } = await supabase.from("transactions").delete().eq("id", id);
+  if (error) throw error;
+}
