@@ -108,13 +108,19 @@ export async function listHouseholdInvites(householdId: string): Promise<Househo
   return (data ?? []) as HouseholdInvite[];
 }
 
-export async function listPendingInvites(): Promise<HouseholdInvite[]> {
+export async function listPendingInvites(email?: string): Promise<HouseholdInvite[]> {
   const supabase = requireSupabase();
-  const { data, error } = await supabase
+  let query = supabase
     .from("household_invites")
     .select("id, household_id, email, role, status, invited_by, created_at, accepted_at, household:households(name)")
     .eq("status", "pending")
     .order("created_at", { ascending: false });
+
+  if (email) {
+    query = query.ilike("email", email);
+  }
+
+  const { data, error } = await query;
   if (error) throw error;
 
   return (data ?? []).map((row) => {

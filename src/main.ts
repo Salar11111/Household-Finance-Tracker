@@ -141,7 +141,10 @@ async function loadHouseholds(): Promise<void> {
   state.dataError = null;
   render();
   try {
-    const [households, pendingInvites] = await Promise.all([listHouseholds(), listPendingInvites()]);
+    const [households, pendingInvites] = await Promise.all([
+      listHouseholds(),
+      listPendingInvites(state.user?.email ?? undefined),
+    ]);
     state.households = households;
     state.pendingInvites = pendingInvites;
     if (!state.selectedHouseholdId && households.length) {
@@ -269,7 +272,7 @@ async function handleAcceptInvite(inviteId: string): Promise<void> {
   render();
   try {
     await acceptHouseholdInvite(inviteId);
-    state.pendingInvites = await listPendingInvites();
+    state.pendingInvites = await listPendingInvites(state.user?.email ?? undefined);
     await loadHouseholds();
     const accepted = state.pendingInvites.find((invite) => invite.id === inviteId);
     if (accepted) state.selectedHouseholdId = accepted.household_id;
@@ -287,7 +290,7 @@ async function handleDeclineInvite(inviteId: string): Promise<void> {
   render();
   try {
     await declineHouseholdInvite(inviteId);
-    state.pendingInvites = await listPendingInvites();
+    state.pendingInvites = await listPendingInvites(state.user?.email ?? undefined);
   } catch (error) {
     state.dataError = error instanceof Error ? error.message : "Could not decline invitation.";
   } finally {
